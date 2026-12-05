@@ -766,7 +766,7 @@ function detailHtml(items, totalPeriode){
     const rata = i.hari ? i.qty / i.hari : 0;
     const pctOmzet = totalPeriode ? i.tot / totalPeriode * 100 : 0;
     const pctSisa = i.avail > 0 ? i.sisa / i.avail * 100 : 0;
-    return `<tr><td>${esc(i.nama)}</td><td class=\"num\">${i.qty}</td><td class=\"num\">${i.hari}</td><td class=\"num\">${rata.toFixed(1)}</td><td class=\"num\">${pctOmzet.toFixed(1)}%</td><td class=\"num ${pctSisa >= 30 ? \"bad\" : \"\"}\">${pctSisa.toFixed(1)}%</td></tr>`;
+    return `<tr><td>${esc(i.nama)}</td><td class=\"num\">${i.qty}</td><td class=\"num\">${i.hari}</td><td class=\"num\">${rata.toFixed(1)}</td><td class=\"num\">${pctOmzet.toFixed(1)}%</td><td class=\"num ${pctSisa >= 30 ? "bad" : ""}\">${pctSisa.toFixed(1)}%</td></tr>`;
   }).join("");
   return `<table style=\"min-width:0\"><thead><tr><th>Produk</th><th class=\"num\">Terjual (pcs)</th><th class=\"num\">Hari terjual</th><th class=\"num\">Rata-rata / hari</th><th class=\"num\">% omzet</th><th class=\"num\">% sisa</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
