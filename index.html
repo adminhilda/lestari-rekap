@@ -238,11 +238,29 @@ const PRODUK = [
   {id:"p34",nama:"Bolu gulung (cake)",harga:5000},
   {id:"p35",nama:"Garlic creamcheese (garlic bread)",harga:15000},
   {id:"p36",nama:"Roti Tawar 18K",harga:18000},
+  {id:"p37",nama:"Roll Cake 10K",harga:10000},
+  {id:"p38",nama:"Hybrid Sourdough Creamcheese",harga:25000},
+  {id:"p39",nama:"Hybrid Sourdough Choco Cheese",harga:25000},
   {id:"m1",nama:"",harga:0,manual:true},
   {id:"m2",nama:"",harga:0,manual:true},
   {id:"m3",nama:"",harga:0,manual:true},
   {id:"m4",nama:"",harga:0,manual:true},
-  {id:"m5",nama:"",harga:0,manual:true}
+  {id:"m5",nama:"",harga:0,manual:true},
+  {id:"m6",nama:"",harga:0,manual:true},
+  {id:"m7",nama:"",harga:0,manual:true},
+  {id:"m8",nama:"",harga:0,manual:true},
+  {id:"m9",nama:"",harga:0,manual:true},
+  {id:"m10",nama:"",harga:0,manual:true},
+  {id:"m11",nama:"",harga:0,manual:true},
+  {id:"m12",nama:"",harga:0,manual:true},
+  {id:"m13",nama:"",harga:0,manual:true},
+  {id:"m14",nama:"",harga:0,manual:true},
+  {id:"m15",nama:"",harga:0,manual:true},
+  {id:"m16",nama:"",harga:0,manual:true},
+  {id:"m17",nama:"",harga:0,manual:true},
+  {id:"m18",nama:"",harga:0,manual:true},
+  {id:"m19",nama:"",harga:0,manual:true},
+  {id:"m20",nama:"",harga:0,manual:true}
 ];
 
 const LIST_DEF = {
@@ -438,7 +456,7 @@ function applyDay(h){
     checklist = h.checklist || {};
   } else {
     carried = !!(master.tanggal && master.tanggal < tanggal);
-    stokLama = carried ? {...(master.sisa || {})} : {};
+    stokLama = carried ? Object.fromEntries(PRODUK.map(p => [p.id, bawa(p, (master.sisa || {})[p.id])])) : {};
     stok = {}; lists = emptyLists(); cash = ""; checklist = {};
   }
   renderAll();
@@ -475,9 +493,18 @@ function mingguTerakhir(t){                // tanggal Minggu terakhir yang sudah
   d.setDate(d.getDate() - d.getDay());
   return fmtTgl(d);
 }
+// Produk manual: sisa > 0 dibawa ke shift/hari berikutnya; habis (0/kosong) dikosongkan lagi
+function bawa(p, v){ return p.manual ? (num(v) > 0 ? String(v) : "") : (v ?? ""); }
 function setStokLama(stokObj){             // stokObj = data stok hari sumber, null = nol semua
   stokLama = {};
-  PRODUK.forEach(p => { stokLama[p.id] = stokObj ? (stokObj[p.id]?.sisa ?? "") : "0"; });
+  PRODUK.forEach(p => {
+    if(p.manual){
+      const v = stokObj ? bawa(p, stokObj[p.id]?.sisa) : "";
+      stokLama[p.id] = v;
+      if(v === ""){ p.nama = ""; p.harga = 0; }   // stok habis: nama & harga manual ikut dikosongkan
+    }
+    else stokLama[p.id] = stokObj ? (stokObj[p.id]?.sisa ?? "") : "0";
+  });
   carried = true;
   renderAll();
 }
@@ -543,8 +570,10 @@ async function simpan(){
     const kunciLama = master.key || (master.tanggal ? master.tanggal + "~1" : "");
     if(adaSisa && (!kunciLama || kunci >= kunciLama)){
       master = {tanggal, shift, key: kunci, sisa, manual};
-      await dbMasterSet(master);
+    } else {
+      master = {...master, manual};
     }
+    await dbMasterSet(master);
     dirty = false;
     hapusDraft();
     renderCek();
