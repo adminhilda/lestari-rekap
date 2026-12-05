@@ -150,6 +150,10 @@ button.tl-col small{font-size:10px;color:var(--muted);white-space:nowrap}
     </div>
   </section>
   <section>
+    <h2>Ringkasan periode</h2>
+    <div id="rp-ringkas"></div>
+  </section>
+  <section>
     <h2>A. 5 item tertinggi (total penjualan)</h2>
     <div id="rp-top"></div>
   </section>
@@ -162,6 +166,11 @@ button.tl-col small{font-size:10px;color:var(--muted);white-space:nowrap}
     <p class="note">Klik batang atau tombol Buka untuk membuka data tanggal tersebut.</p>
     <div id="rp-timeline"></div>
     <div id="rp-list"></div>
+  </section>
+  <section>
+    <h2>D. Detail per produk</h2>
+    <p class="note">Rata-rata / hari = jumlah pcs dibagi hari produk itu terjual. % sisa = stok yang masih tersisa di akhir shift dibagi stok yang tersedia (stok lama + masuk). Merah jika 30% atau lebih.</p>
+    <div id="rp-detail"></div>
   </section>
 </main>
 
@@ -283,6 +292,9 @@ const CEK = [
 const SUPABASE_URL = "https://cbotksjgiquigufuocat.supabase.co";
 const SUPABASE_KEY = "sb_publishable_kaC60qpJlYnw49iLu7ZorA_0a-3ogkd";
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+// Email pemilik: hanya akun ini yang boleh membuka Laporan dan Grafik Produk
+const OWNER_EMAIL = "contact.hildakoo@gmail.com";
+let isOwner = false;
 
 let db = null, unsub = null, dirty = false;
 let shift = "pagi";
@@ -564,6 +576,7 @@ async function simpan(){
   try{
     await dbHariSet(tanggal, shift, {
       tanggal, shift, carried, stokLama, stok, lists, cash: String(cash), checklist,
+      namaManual: manual,
       disimpanPada: new Date().toISOString()
     });
     const adaSisa = PRODUK.some(p => stok[p.id]?.sisa !== undefined && stok[p.id]?.sisa !== "");
@@ -624,18 +637,46 @@ let harianCache = [];
 const sumLH = (h, k) => ((h.lists || {})[k] || []).reduce((a, it) => a + num(it.nominal), 0);
 
 function rincianHari(h){
+  // Kunci laporan: produk tetap = id; produk manual = nama yang tersimpan pada hari itu
   const out = {};
+  const nm = h.namaManual || {};
   PRODUK.forEach(p => {
     const r = (h.stok || {})[p.id];
     if(!r || r.sisa === undefined || r.sisa === "") return;
-    const t = num((h.stokLama || {})[p.id]) + num(r.masuk) - num(r.nota) - num(r.ambil) - num(r.sisa);
-    out[p.id] = {t, tot: t * p.harga};
+    let nama = p.nama, harga = p.harga, k = p.id;
+    if(p.manual){
+      const m = nm[p.id];
+      nama = m ? (m.nama || "") : (p.nama || "");
+      harga = m ? num(m.harga) : p.harga;
+      if(!nama) nama = "Produk manual (tanpa nama)";
+      k = "manual:" + nama.toLowerCase();
+    }
+    const avail = num((h.stokLama || {})[p.id]) + num(r.masuk);
+    const t = avail - num(r.nota) - num(r.ambil) - num(r.sisa);
+    const row = out[k] || {nama, t:0, tot:0, avail:0, sisa:0};
+    row.t += t; row.tot += t * harga; row.avail += avail; row.sisa += num(r.sisa);
+    out[k] = row;
   });
   return out;
 }
 
-function barHtml(items, cls){
-  const max = items[0]?.tot || 0;
+// groups = daftar kelompok catatan (satu kelompok per tanggal, berisi pagi & sore)
+function agregatRows(groups){
+  const agg = {};
+  groups.forEach(rows => {
+    const perHari = {};
+    rows.forEach(row => Object.entries(rincianHari(row)).forEach(([k, v]) => {
+      const a = agg[k] = agg[k] || {nama: v.nama, qty:0, tot:0, hari:0, avail:0, sisa:0};
+      a.qty += v.t; a.tot += v.tot; a.avail += v.avail; a.sisa += v.sisa;
+      perHari[k] = (perHari[k] || 0) + v.t;
+    }));
+    Object.entries(perHari).forEach(([k, t]) => { if(t > 0) agg[k].hari++; });
+  });
+  return agg;
+}
+
+function barHtml(items, cls, maxAll){
+  const max = maxAll || items[0]?.tot || 0;
   return items.map(i => `<div class="bar-row"><span>${esc(i.nama)} <small>(${i.qty} pcs)</small></span><div class="track"><div class="fill ${cls}" style="width:${max ? Math.round(i.tot / max * 100) : 0}%"></div></div><b>${rp(i.tot)}</b></div>`).join("")
     || `<p class="kosong">Belum ada penjualan pada periode ini.</p>`;
 }
@@ -643,7 +684,7 @@ function barHtml(items, cls){
 function timelineHtml(days){
   if(!days.length) return `<p class="kosong">Belum ada data pada periode ini.</p>`;
   const max = Math.max(1, ...days.map(d => d.total));
-  return `<div class="tl">${days.map(d => `<button class="tl-col" data-buka="${d.tanggal}" title="${d.tanggal}: ${rp(d.total)}"><small>${rp(d.total / 1000)}rb</small><span class="tl-bar" style="height:${Math.max(2, Math.round(d.total / max * 130))}px"></span><small>${d.tanggal.slice(5)}</small></button>`).join("")}</div>`;
+  return `<div class="tl">${days.map(d => `<button class="tl-col" data-buka="${d.tanggal}" title="${d.tanggal}: ${rp(d.total)}"><small>${rp(d.total / 1000)}rb</small><span class="tl-bar" style="height:${Math.max(2, Math.round(d.total / max * 130))}px"></span><small>${d.tanggal.slice(5)}<br>${hariNama(d.tanggal).slice(0, 3)}</small></button>`).join("")}</div>`;
 }
 
 // Gabungan pagi + sore per tanggal (untuk laporan harian dan CSV ringkasan)
@@ -667,28 +708,67 @@ function listHtml(days){
   return `<table style="min-width:0"><thead><tr><th>Tanggal</th><th class="num">Total sales</th><th class="num">Selisih balance</th><th></th></tr></thead><tbody>${days.map(d => `<tr><td>${d.tanggal}</td><td class="num">${rp(d.total)}</td><td class="num ${d.selisih === null ? "" : Math.round(d.selisih) === 0 ? "ok" : "bad"}">${d.selisih === null ? "—" : (d.selisih > 0 ? "+" : "") + rp(d.selisih)}</td><td><button class="ghost" data-buka="${d.tanggal}">Buka</button></td></tr>`).join("")}</tbody></table>`;
 }
 
+const HARI = ["Minggu","Senin","Selasa","Rabu","Kamis","Jumat","Sabtu"];
+function hariNama(t){ return HARI[new Date(t + "T00:00:00").getDay()]; }
+
+function ringkasanHtml(days){
+  if(!days.length) return `<p class=\"kosong\">Belum ada data pada periode ini.</p>`;
+  const adaOmzet = days.filter(d => d.total > 0);
+  const totalAll = days.reduce((a, d) => a + d.total, 0);
+  const rata = totalAll / days.length;
+  const tertinggi = adaOmzet.length ? adaOmzet.reduce((a, d) => d.total > a.total ? d : a) : null;
+  const terendah = adaOmzet.length ? adaOmzet.reduce((a, d) => d.total < a.total ? d : a) : null;
+  const selisihTidakNol = days.filter(d => d.selisih !== null && Math.round(d.selisih) !== 0).length;
+
+  const pola = {};
+  days.forEach(d => {
+    const h = hariNama(d.tanggal);
+    pola[h] = pola[h] || {n: 0, tot: 0};
+    pola[h].n++; pola[h].tot += d.total;
+  });
+  const urutan = [1, 2, 3, 4, 5, 6, 0].map(i => HARI[i]);
+  const polaRows = urutan.filter(h => pola[h]).map(h =>
+    `<tr><td>${h}</td><td class=\"num\">${pola[h].n}</td><td class=\"num\">${rp(pola[h].tot / pola[h].n)}</td></tr>`).join("");
+
+  return `<table style=\"min-width:0\"><tbody>
+    <tr><td>Total omzet periode</td><td class=\"num\">${rp(totalAll)}</td></tr>
+    <tr><td>Rata-rata omzet per hari</td><td class=\"num\">${rp(rata)}</td></tr>
+    <tr><td>Hari tertinggi</td><td class=\"num\">${tertinggi ? `${tertinggi.tanggal} (${hariNama(tertinggi.tanggal)}) — ${rp(tertinggi.total)}` : "—"}</td></tr>
+    <tr><td>Hari terendah</td><td class=\"num\">${terendah ? `${terendah.tanggal} (${hariNama(terendah.tanggal)}) — ${rp(terendah.total)}` : "—"}</td></tr>
+    <tr><td>Hari dengan selisih balance tidak nol</td><td class=\"num\">${selisihTidakNol} dari ${days.length} hari</td></tr>
+  </tbody></table>
+  <h3 style=\"margin:14px 0 6px;font-size:1rem\">Pola per hari dalam minggu</h3>
+  <table style=\"min-width:0\"><thead><tr><th>Hari</th><th class=\"num\">Jumlah hari</th><th class=\"num\">Rata-rata omzet</th></tr></thead><tbody>${polaRows}</tbody></table>`;
+}
+
 function drawLaporan(){
   const dari = $("#rp-dari").value, sampai = $("#rp-sampai").value;
   const hari = gabungPerTanggal(harianCache.filter(h => h.tanggal >= dari && h.tanggal <= sampai));
-  const agg = {};
-  hari.forEach(g => g.rows.forEach(row => {
-    Object.entries(rincianHari(row)).forEach(([id, v]) => {
-      const p = PRODUK.find(x => x.id === id);
-      agg[id] = agg[id] || {nama: p.nama, tot: 0, qty: 0};
-      agg[id].tot += v.tot;
-      agg[id].qty += v.t;
-    });
-  }));
+  const agg = agregatRows(hari.map(g => g.rows));
   const days = hari.map(ringkasTanggal);
   const items = Object.values(agg).filter(i => i.tot > 0).sort((a, b) => b.tot - a.tot);
   const top = items.slice(0, 5);
   const bottom = [...items].reverse().slice(0, 5);
   const totalPeriode = days.reduce((a, d) => a + d.total, 0);
   $("#rp-info").textContent = `${hari.length} hari tersimpan pada periode ini. Total penjualan periode: ${rp(totalPeriode)}.`;
-  $("#rp-top").innerHTML = barHtml(top, "");
-  $("#rp-bottom").innerHTML = barHtml(bottom, "low");
+  const maxAll = items[0]?.tot || 0;
+  $("#rp-top").innerHTML = barHtml(top, "", maxAll);
+  $("#rp-bottom").innerHTML = barHtml(bottom, "low", maxAll);
+  $("#rp-ringkas").innerHTML = ringkasanHtml(days);
   $("#rp-timeline").innerHTML = timelineHtml(days);
   $("#rp-list").innerHTML = listHtml(days);
+  $("#rp-detail").innerHTML = detailHtml(Object.values(agg).sort((a, b) => b.tot - a.tot), totalPeriode);
+}
+
+function detailHtml(items, totalPeriode){
+  if(!items.length) return `<p class=\"kosong\">Belum ada data pada periode ini.</p>`;
+  const rows = items.map(i => {
+    const rata = i.hari ? i.qty / i.hari : 0;
+    const pctOmzet = totalPeriode ? i.tot / totalPeriode * 100 : 0;
+    const pctSisa = i.avail > 0 ? i.sisa / i.avail * 100 : 0;
+    return `<tr><td>${esc(i.nama)}</td><td class=\"num\">${i.qty}</td><td class=\"num\">${i.hari}</td><td class=\"num\">${rata.toFixed(1)}</td><td class=\"num\">${pctOmzet.toFixed(1)}%</td><td class=\"num ${pctSisa >= 30 ? \"bad\" : \"\"}\">${pctSisa.toFixed(1)}%</td></tr>`;
+  }).join("");
+  return `<table style=\"min-width:0\"><thead><tr><th>Produk</th><th class=\"num\">Terjual (pcs)</th><th class=\"num\">Hari terjual</th><th class=\"num\">Rata-rata / hari</th><th class=\"num\">% omzet</th><th class=\"num\">% sisa</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 async function renderLaporan(){
@@ -717,16 +797,11 @@ function rangeBulan(ym){              // "2026-11" -> ["2026-11-01", "2026-11-30
   return [`${ym}-01`, fmtTgl(new Date(y, m, 0))];
 }
 function agregatPeriode(dari, sampai){
-  const agg = {};
+  const per = {};
   harianCache.filter(h => h.tanggal >= dari && h.tanggal <= sampai).forEach(h => {
-    Object.entries(rincianHari(h)).forEach(([id, v]) => {
-      const p = PRODUK.find(x => x.id === id);
-      agg[id] = agg[id] || {nama: p.nama, qty: 0, tot: 0};
-      agg[id].qty += v.t;
-      agg[id].tot += v.tot;
-    });
+    (per[h.tanggal] = per[h.tanggal] || []).push(h);
   });
-  return Object.values(agg).filter(i => i.qty > 0);
+  return Object.values(agregatRows(Object.values(per))).filter(i => i.qty > 0);
 }
 function rankingPeriode(items, key){
   const desc = [...items].sort((a, b) => b[key] - a[key]);
@@ -806,20 +881,16 @@ function periodeLaporan(){
 // ===== LAPORAN LENGKAP (satu file CSV: per tanggal & shift, semua produk + ringkasan) =====
 function barisLaporanLengkap(){
   const rows = periodeLaporan();
-  const agg = {};
-  PRODUK.filter(p => p.nama).forEach(p => agg[p.id] = {nama: p.nama, qty: 0, tot: 0});
+  const agg = agregatRows(gabungPerTanggal(rows).map(g => g.rows));
   let cash = 0, punyaCash = false, qris = 0, paket = 0, pinjam = 0, pesanan = 0;
   rows.forEach(h => {
-    Object.entries(rincianHari(h)).forEach(([id, v]) => {
-      if(agg[id]){ agg[id].qty += v.t; agg[id].tot += v.tot; }
-    });
     if(h.cash !== undefined && h.cash !== ""){ punyaCash = true; cash += num(h.cash); }
     qris += sumLH(h, "qris");
     paket += sumLH(h, "paket");
     pinjam += sumLH(h, "pinjam");
     pesanan += sumLH(h, "pesanan");
   });
-  const list = Object.values(agg);
+  const list = Object.values(agg).sort((a, b) => b.tot - a.tot);
   const totQty = list.reduce((x, i) => x + i.qty, 0);
   const totSales = list.reduce((x, i) => x + i.tot, 0);
   const selisih = punyaCash ? cash + qris - pesanan - totSales : "";
@@ -854,7 +925,11 @@ function unduhLaporan(){
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function applyAkses(){
+  document.querySelectorAll('[data-tab="laporan"],[data-tab="grafik"]').forEach(b => b.hidden = !isOwner);
+}
 function switchTab(t){
+  if((t === "laporan" || t === "grafik") && !isOwner) t = "input";
   $("#tab-input").hidden = t !== "input";
   $("#tab-laporan").hidden = t !== "laporan";
   $("#tab-grafik").hidden = t !== "grafik";
@@ -944,7 +1019,10 @@ $("#shift").addEventListener("change", e => {
       if(error) throw error;
     }
     db = sb;
-  }catch(err){ db = null; }
+    const {data:{user}} = await sb.auth.getUser();
+    isOwner = !!user && (user.email || "").toLowerCase() === OWNER_EMAIL.toLowerCase();
+  }catch(err){ db = null; isOwner = false; }
+  applyAkses();
   $("#mode").textContent = db ? "● Tersambung (bisa dipakai bersama)" : "Belum login / tidak tersambung";
   await muat();
 })();
