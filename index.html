@@ -150,15 +150,14 @@ button.tl-col small{font-size:10px;color:var(--muted);white-space:nowrap}
     </div>
   </section>
   <section>
-    <h2>Ringkasan periode</h2>
+    <h2>Ringkasan per bulan</h2>
     <div id="rp-ringkas"></div>
   </section>
   <section>
-    <h2>A. 5 item tertinggi (total penjualan)</h2>
+    <h2><span id="rp-h-judul">Produk tertinggi & terendah per minggu</span><button class="ghost" id="rp-mode" style="width:auto;margin:0">Cek per bulan</button></h2>
+    <div style="font-weight:600;margin:6px 0 4px">A. 5 produk tertinggi (total penjualan)</div>
     <div id="rp-top"></div>
-  </section>
-  <section>
-    <h2>B. 5 item terendah (yang terjual)</h2>
+    <div style="font-weight:600;margin:12px 0 4px">B. 5 produk terendah (yang terjual)</div>
     <div id="rp-bottom"></div>
   </section>
   <section>
@@ -741,20 +740,85 @@ function ringkasanHtml(days){
   <table style=\"min-width:0\"><thead><tr><th>Hari</th><th class=\"num\">Jumlah hari</th><th class=\"num\">Rata-rata omzet</th></tr></thead><tbody>${polaRows}</tbody></table>`;
 }
 
+let rpMode = "minggu";   // "minggu" atau "bulan": tampilan produk tertinggi & terendah
+
+// Daftar periode (per minggu Senin–Minggu, atau per bulan), dipotong sesuai rentang laporan
+function periodeRentang(dari, sampai, mode){
+  if(!dari || !sampai) return [];
+  const out = [];
+  if(mode === "minggu"){
+    let cur = rangeMinggu(dari)[0];
+    while(cur <= sampai){
+      const [a, b] = rangeMinggu(cur);
+      const awal = a < dari ? dari : a, akhir = b > sampai ? sampai : b;
+      out.push({label: `${awal} s/d ${akhir}`, dari: awal, sampai: akhir});
+      const nx = new Date(b + "T00:00:00"); nx.setDate(nx.getDate() + 1);
+      cur = fmtTgl(nx);
+    }
+  } else {
+    let ym = dari.slice(0, 7);
+    const akhirYm = sampai.slice(0, 7);
+    while(ym <= akhirYm){
+      const [a, b] = rangeBulan(ym);
+      const awal = a < dari ? dari : a, akhir = b > sampai ? sampai : b;
+      out.push({label: ym, dari: awal, sampai: akhir});
+      const [y, m] = ym.split("-").map(Number);
+      ym = fmtTgl(new Date(y, m, 1)).slice(0, 7);
+    }
+  }
+  return out;
+}
+function rankPeriode(p){
+  const items = agregatPeriode(p.dari, p.sampai).filter(i => i.tot > 0).sort((a, b) => b.tot - a.tot);
+  return {atas: items.slice(0, 5), bawah: [...items].reverse().slice(0, 5)};
+}
+function rankingHtml(periodes, sisi){
+  if(!periodes.length) return `<p class="kosong">Belum ada data pada periode ini.</p>`;
+  const judulKiri = rpMode === "minggu" ? "Minggu" : "Bulan";
+  const rows = periodes.map(p => {
+    const items = rankPeriode(p)[sisi];
+    const isi = items.length
+      ? items.map(i => `${esc(i.nama)} (${i.qty} pcs · ${rp(i.tot)})`).join("<br>")
+      : "—";
+    return `<tr><td>${esc(p.label)}</td><td>${isi}</td></tr>`;
+  }).join("");
+  return `<div class="wrap"><table style="min-width:0"><thead><tr><th>${judulKiri}</th><th>${sisi === "atas" ? "5 tertinggi" : "5 terendah"}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function drawRankingLaporan(){
+  const dari = $("#rp-dari").value, sampai = $("#rp-sampai").value;
+  const periodes = periodeRentang(dari, sampai, rpMode);
+  $("#rp-h-judul").textContent = rpMode === "minggu" ? "Produk tertinggi & terendah per minggu" : "Produk tertinggi & terendah per bulan";
+  $("#rp-mode").textContent = rpMode === "minggu" ? "Cek per bulan" : "Kembali ke per minggu";
+  $("#rp-top").innerHTML = rankingHtml(periodes, "atas");
+  $("#rp-bottom").innerHTML = rankingHtml(periodes, "bawah");
+}
+
+// Ringkasan per bulan: satu baris per bulan dalam rentang laporan
+function ringkasanBulanHtml(days){
+  if(!days.length) return `<p class="kosong">Belum ada data pada periode ini.</p>`;
+  const per = {};
+  days.forEach(d => { const ym = d.tanggal.slice(0, 7); (per[ym] = per[ym] || []).push(d); });
+  const rows = Object.keys(per).sort().map(ym => {
+    const ds = per[ym];
+    const total = ds.reduce((a, d) => a + d.total, 0);
+    const ada = ds.filter(d => d.total > 0);
+    const hi = ada.length ? ada.reduce((a, d) => d.total > a.total ? d : a) : null;
+    const lo = ada.length ? ada.reduce((a, d) => d.total < a.total ? d : a) : null;
+    const selisih = ds.filter(d => d.selisih !== null && Math.round(d.selisih) !== 0).length;
+    return `<tr><td>${ym}</td><td class="num">${ds.length}</td><td class="num">${rp(total)}</td><td class="num">${rp(total / ds.length)}</td><td>${hi ? `${hi.tanggal} — ${rp(hi.total)}` : "—"}</td><td>${lo ? `${lo.tanggal} — ${rp(lo.total)}` : "—"}</td><td class="num">${selisih} dari ${ds.length}</td></tr>`;
+  }).join("");
+  return `<div class="wrap"><table style="min-width:0"><thead><tr><th>Bulan</th><th class="num">Hari</th><th class="num">Total omzet</th><th class="num">Rata-rata / hari</th><th>Hari tertinggi</th><th>Hari terendah</th><th class="num">Selisih ≠ 0</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
 function drawLaporan(){
   const dari = $("#rp-dari").value, sampai = $("#rp-sampai").value;
   const hari = gabungPerTanggal(harianCache.filter(h => h.tanggal >= dari && h.tanggal <= sampai));
   const agg = agregatRows(hari.map(g => g.rows));
   const days = hari.map(ringkasTanggal);
-  const items = Object.values(agg).filter(i => i.tot > 0).sort((a, b) => b.tot - a.tot);
-  const top = items.slice(0, 5);
-  const bottom = [...items].reverse().slice(0, 5);
   const totalPeriode = days.reduce((a, d) => a + d.total, 0);
   $("#rp-info").textContent = `${hari.length} hari tersimpan pada periode ini. Total penjualan periode: ${rp(totalPeriode)}.`;
-  const maxAll = items[0]?.tot || 0;
-  $("#rp-top").innerHTML = barHtml(top, "", maxAll);
-  $("#rp-bottom").innerHTML = barHtml(bottom, "low", maxAll);
-  $("#rp-ringkas").innerHTML = ringkasanHtml(days);
+  drawRankingLaporan();
+  $("#rp-ringkas").innerHTML = ringkasanBulanHtml(days);
   $("#rp-timeline").innerHTML = timelineHtml(days);
   $("#rp-list").innerHTML = listHtml(days);
   $("#rp-detail").innerHTML = detailHtml(Object.values(agg).sort((a, b) => b.tot - a.tot), totalPeriode);
@@ -952,6 +1016,7 @@ document.addEventListener("click", e => {
 $("#rp-dari").addEventListener("change", drawLaporan);
 $("#rp-sampai").addEventListener("change", drawLaporan);
 $("#rp-csv").onclick = unduhLaporan;
+$("#rp-mode").onclick = () => { rpMode = rpMode === "minggu" ? "bulan" : "minggu"; drawRankingLaporan(); };
 ["#gf-mode", "#gf-rank", "#gf-tgl", "#gf-bulan"].forEach(id => $(id).addEventListener("change", () => drawGrafik()));
 
 $("#btn-simpan").onclick = simpan;
