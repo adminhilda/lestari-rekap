@@ -154,21 +154,24 @@ button.tl-col small{font-size:10px;color:var(--muted);white-space:nowrap}
     <div id="rp-ringkas"></div>
   </section>
   <section>
-    <h2><span id="rp-h-judul">Produk tertinggi & terendah per minggu</span><button class="ghost" id="rp-mode" style="width:auto;margin:0">Cek per bulan</button></h2>
-    <div style="font-weight:600;margin:6px 0 4px">A. 5 produk tertinggi (total penjualan)</div>
+    <h2>Produk tertinggi & terendah (grafik)</h2>
+    <div id="rng-chart"></div>
+    <div style="font-weight:600;margin:12px 0 4px">A. 5 produk tertinggi (total sales)</div>
     <div id="rp-top"></div>
-    <div style="font-weight:600;margin:12px 0 4px">B. 5 produk terendah (yang terjual)</div>
+    <div style="font-weight:600;margin:12px 0 4px">B. Produk terendah (yang terjual)</div>
     <div id="rp-bottom"></div>
   </section>
   <section>
     <h2>C. Timeline penjualan harian</h2>
     <p class="note">Klik batang atau tombol Buka untuk membuka data tanggal tersebut.</p>
+    <div id="rng-timeline"></div>
     <div id="rp-timeline"></div>
     <div id="rp-list"></div>
   </section>
   <section>
     <h2>D. Detail per produk</h2>
     <p class="note">Rata-rata / hari = jumlah pcs dibagi hari produk itu terjual. % sisa = stok yang masih tersisa di akhir shift dibagi stok yang tersedia (stok lama + masuk). Merah jika 30% atau lebih.</p>
+    <div id="rng-detail"></div>
     <div id="rp-detail"></div>
   </section>
 </main>
@@ -740,58 +743,63 @@ function ringkasanHtml(days){
   <table style=\"min-width:0\"><thead><tr><th>Hari</th><th class=\"num\">Jumlah hari</th><th class=\"num\">Rata-rata omzet</th></tr></thead><tbody>${polaRows}</tbody></table>`;
 }
 
-let rpMode = "minggu";   // "minggu" atau "bulan": tampilan produk tertinggi & terendah
+// ===== RANGE LAPORAN: default per bagian, bisa diganti lewat tombol Range custom =====
+const RENTANG_DEFAULT = {
+  chart:    {ket: "minggu berjalan", r: () => rangeMinggu(hariIni())},
+  timeline: {ket: "minggu berjalan", r: () => rangeMinggu(hariIni())},
+  detail:   {ket: "bulan berjalan",  r: () => rangeBulan(hariIni().slice(0, 7))}
+};
+let rentangCustom = {};
+function rentangAktif(k){ return rentangCustom[k] || RENTANG_DEFAULT[k].r(); }
+function infoRentang(k){
+  const [d, s] = rentangAktif(k);
+  $("#rng-info-" + k).textContent = `Menampilkan ${d} s/d ${s} — ${rentangCustom[k] ? "range custom" : RENTANG_DEFAULT[k].ket}.`;
+}
+function rngHtml(k){
+  return `<div class="rng">
+    <p class="note" id="rng-info-${k}"></p>
+    <button class="ghost" data-custom="${k}" style="margin-top:0">Range custom</button>
+    <div id="rng-form-${k}" hidden style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-top:8px">
+      <label class="field">Dari<input type="date" id="rng-dari-${k}"></label>
+      <label class="field">Sampai<input type="date" id="rng-sampai-${k}"></label>
+      <div style="grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap">
+        <button data-apply="${k}">Tampilkan</button>
+        <button class="ghost" data-reset="${k}" style="margin-top:0">Kembali ke default</button>
+      </div>
+    </div>
+  </div>`;
+}
+function dataPeriode(d, s){ return harianCache.filter(h => h.tanggal >= d && h.tanggal <= s); }
 
-// Daftar periode (per minggu Senin–Minggu, atau per bulan), dipotong sesuai rentang laporan
-function periodeRentang(dari, sampai, mode){
-  if(!dari || !sampai) return [];
-  const out = [];
-  if(mode === "minggu"){
-    let cur = rangeMinggu(dari)[0];
-    while(cur <= sampai){
-      const [a, b] = rangeMinggu(cur);
-      const awal = a < dari ? dari : a, akhir = b > sampai ? sampai : b;
-      out.push({label: `${awal} s/d ${akhir}`, dari: awal, sampai: akhir});
-      const nx = new Date(b + "T00:00:00"); nx.setDate(nx.getDate() + 1);
-      cur = fmtTgl(nx);
-    }
-  } else {
-    let ym = dari.slice(0, 7);
-    const akhirYm = sampai.slice(0, 7);
-    while(ym <= akhirYm){
-      const [a, b] = rangeBulan(ym);
-      const awal = a < dari ? dari : a, akhir = b > sampai ? sampai : b;
-      out.push({label: ym, dari: awal, sampai: akhir});
-      const [y, m] = ym.split("-").map(Number);
-      ym = fmtTgl(new Date(y, m, 1)).slice(0, 7);
-    }
-  }
-  return out;
+// Grafik 5 produk tertinggi & terendah (batang horizontal)
+function drawChartLaporan(){
+  infoRentang("chart");
+  const [d, s] = rentangAktif("chart");
+  const items = agregatPeriode(d, s).filter(i => i.tot > 0).sort((a, b) => b.tot - a.tot);
+  const atas = items.slice(0, 5);
+  const bawah = items.length > 5 ? [...items].reverse().slice(0, Math.min(5, items.length - 5)) : [];
+  const maks = atas[0]?.tot || 0;
+  $("#rp-top").innerHTML = barHtml(atas, "", maks);
+  $("#rp-bottom").innerHTML = bawah.length
+    ? barHtml(bawah, "low", maks)
+    : `<p class="kosong">Perlu lebih dari 5 produk terjual untuk menampilkan produk terendah.</p>`;
 }
-function rankPeriode(p){
-  const items = agregatPeriode(p.dari, p.sampai).filter(i => i.tot > 0).sort((a, b) => b.tot - a.tot);
-  return {atas: items.slice(0, 5), bawah: [...items].reverse().slice(0, 5)};
+function drawTimelineLaporan(){
+  infoRentang("timeline");
+  const [d, s] = rentangAktif("timeline");
+  const days = gabungPerTanggal(dataPeriode(d, s)).map(ringkasTanggal);
+  $("#rp-timeline").innerHTML = timelineHtml(days);
+  $("#rp-list").innerHTML = listHtml(days);
 }
-function rankingHtml(periodes, sisi){
-  if(!periodes.length) return `<p class="kosong">Belum ada data pada periode ini.</p>`;
-  const judulKiri = rpMode === "minggu" ? "Minggu" : "Bulan";
-  const rows = periodes.map(p => {
-    const items = rankPeriode(p)[sisi];
-    const isi = items.length
-      ? items.map(i => `${esc(i.nama)} (${i.qty} pcs · ${rp(i.tot)})`).join("<br>")
-      : "—";
-    return `<tr><td>${esc(p.label)}</td><td>${isi}</td></tr>`;
-  }).join("");
-  return `<div class="wrap"><table style="min-width:0"><thead><tr><th>${judulKiri}</th><th>${sisi === "atas" ? "5 tertinggi" : "5 terendah"}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+function drawDetailLaporan(){
+  infoRentang("detail");
+  const [d, s] = rentangAktif("detail");
+  const agg = agregatRows(gabungPerTanggal(dataPeriode(d, s)).map(g => g.rows));
+  const items = Object.values(agg).sort((a, b) => b.tot - a.tot);
+  const totalPeriode = items.reduce((a, i) => a + i.tot, 0);
+  $("#rp-detail").innerHTML = detailHtml(items, totalPeriode);
 }
-function drawRankingLaporan(){
-  const dari = $("#rp-dari").value, sampai = $("#rp-sampai").value;
-  const periodes = periodeRentang(dari, sampai, rpMode);
-  $("#rp-h-judul").textContent = rpMode === "minggu" ? "Produk tertinggi & terendah per minggu" : "Produk tertinggi & terendah per bulan";
-  $("#rp-mode").textContent = rpMode === "minggu" ? "Cek per bulan" : "Kembali ke per minggu";
-  $("#rp-top").innerHTML = rankingHtml(periodes, "atas");
-  $("#rp-bottom").innerHTML = rankingHtml(periodes, "bawah");
-}
+function drawBagianLaporan(){ drawChartLaporan(); drawTimelineLaporan(); drawDetailLaporan(); }
 
 // Ringkasan per bulan: satu baris per bulan dalam rentang laporan
 function ringkasanBulanHtml(days){
@@ -812,16 +820,12 @@ function ringkasanBulanHtml(days){
 
 function drawLaporan(){
   const dari = $("#rp-dari").value, sampai = $("#rp-sampai").value;
-  const hari = gabungPerTanggal(harianCache.filter(h => h.tanggal >= dari && h.tanggal <= sampai));
-  const agg = agregatRows(hari.map(g => g.rows));
+  const hari = gabungPerTanggal(dataPeriode(dari, sampai));
   const days = hari.map(ringkasTanggal);
   const totalPeriode = days.reduce((a, d) => a + d.total, 0);
   $("#rp-info").textContent = `${hari.length} hari tersimpan pada periode ini. Total penjualan periode: ${rp(totalPeriode)}.`;
-  drawRankingLaporan();
   $("#rp-ringkas").innerHTML = ringkasanBulanHtml(days);
-  $("#rp-timeline").innerHTML = timelineHtml(days);
-  $("#rp-list").innerHTML = listHtml(days);
-  $("#rp-detail").innerHTML = detailHtml(Object.values(agg).sort((a, b) => b.tot - a.tot), totalPeriode);
+  drawBagianLaporan();
 }
 
 function detailHtml(items, totalPeriode){
@@ -1016,7 +1020,33 @@ document.addEventListener("click", e => {
 $("#rp-dari").addEventListener("change", drawLaporan);
 $("#rp-sampai").addEventListener("change", drawLaporan);
 $("#rp-csv").onclick = unduhLaporan;
-$("#rp-mode").onclick = () => { rpMode = rpMode === "minggu" ? "bulan" : "minggu"; drawRankingLaporan(); };
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-custom],[data-apply],[data-reset]");
+  if(!b) return;
+  const d = b.dataset;
+  if(d.custom){
+    const f = $("#rng-form-" + d.custom);
+    if(f.hidden){
+      const [a, s] = rentangAktif(d.custom);
+      $("#rng-dari-" + d.custom).value = a;
+      $("#rng-sampai-" + d.custom).value = s;
+    }
+    f.hidden = !f.hidden;
+  } else if(d.apply){
+    const dari = $("#rng-dari-" + d.apply).value, sampai = $("#rng-sampai-" + d.apply).value;
+    if(!dari || !sampai || dari > sampai){
+      $("#rng-info-" + d.apply).textContent = "Isi tanggal dengan benar: Dari harus sebelum atau sama dengan Sampai.";
+      return;
+    }
+    rentangCustom[d.apply] = [dari, sampai];
+    drawBagianLaporan();
+  } else if(d.reset){
+    delete rentangCustom[d.reset];
+    $("#rng-form-" + d.reset).hidden = true;
+    drawBagianLaporan();
+  }
+});
+["chart","timeline","detail"].forEach(k => $("#rng-" + k).innerHTML = rngHtml(k));
 ["#gf-mode", "#gf-rank", "#gf-tgl", "#gf-bulan"].forEach(id => $(id).addEventListener("change", () => drawGrafik()));
 
 $("#btn-simpan").onclick = simpan;
