@@ -297,6 +297,8 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 // Email pemilik: hanya akun ini yang boleh membuka Laporan dan Grafik Produk
 const OWNER_EMAIL = "contact.hildakoo@gmail.com";
 let isOwner = false;
+let userEmail = "", userId = "", penulisMasuk = {};
+const KUNCI_MASUK = "askdailycakes@gmail.com";   // akun ini tidak boleh mengubah stok masuk
 
 let db = null, unsub = null, dirty = false;
 let shift = "pagi";
@@ -380,6 +382,13 @@ function touch(){
   renderCek();
 }
 
+// Stok masuk terkunci jika: akun KUNCI_MASUK, atau sudah ditulis pengguna lain (dan bukan owner)
+function masukTerkunci(pid){
+  if(userEmail === KUNCI_MASUK.toLowerCase()) return true;
+  const penulis = penulisMasuk[pid];
+  return !!penulis && penulis !== userId && !isOwner;
+}
+
 function renderTabel(){
   $("#tbl").innerHTML = PRODUK.map(p => {
     const r = stok[p.id] || {};
@@ -393,7 +402,7 @@ function renderTabel(){
     return `<tr>
       <td>${nama}</td><td>${harga}</td>
       <td>${inp(`data-s="${p.id}" ${carried ? "readonly" : ""}`, stokLama[p.id])}</td>
-      <td>${inp(`data-p="${p.id}" data-f="masuk"`, r.masuk)}</td>
+      <td>${inp(`data-p="${p.id}" data-f="masuk" ${masukTerkunci(p.id) ? "readonly" : ""}`, r.masuk)}</td>
       <td>${inp(`data-p="${p.id}" data-f="nota"`, r.nota)}</td>
       <td>${inp(`data-p="${p.id}" data-f="ambil"`, r.ambil)}</td>
       <td>${inp(`data-p="${p.id}" data-f="sisa"`, r.sisa)}</td>
@@ -461,6 +470,7 @@ function renderAll(){
 }
 
 function applyDay(h){
+  penulisMasuk = (h && h.stokMasukOleh) || {};
   if(h){
     carried = !!h.carried;
     stokLama = h.stokLama || {};
@@ -596,7 +606,7 @@ async function simpan(){
   }catch(e){
     checklist.simpan = false;
     renderCek();
-    setStatus("Gagal menyimpan — coba lagi", "bad");
+    setStatus("Gagal menyimpan: " + (e?.message || "coba lagi"), "bad");
   }
 }
 
@@ -1116,6 +1126,8 @@ $("#shift").addEventListener("change", e => {
     db = sb;
     const {data:{user}} = await sb.auth.getUser();
     isOwner = !!user && (user.email || "").toLowerCase() === OWNER_EMAIL.toLowerCase();
+    userEmail = (user?.email || "").toLowerCase();
+    userId = user?.id || "";
   }catch(err){ db = null; isOwner = false; }
   applyAkses();
   $("#mode").textContent = db ? "● Tersambung (bisa dipakai bersama)" : "Belum login / tidak tersambung";
