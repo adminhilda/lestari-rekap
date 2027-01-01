@@ -382,11 +382,9 @@ function touch(){
   renderCek();
 }
 
-// Stok masuk terkunci jika: akun KUNCI_MASUK, atau sudah ditulis pengguna lain (dan bukan owner)
+// Stok masuk hanya terkunci untuk akun KUNCI_MASUK; akun lain tidak terpengaruh
 function masukTerkunci(pid){
-  if(userEmail === KUNCI_MASUK.toLowerCase()) return true;
-  const penulis = penulisMasuk[pid];
-  return !!penulis && penulis !== userId && !isOwner;
+  return userEmail === KUNCI_MASUK.toLowerCase();
 }
 
 function renderTabel(){
